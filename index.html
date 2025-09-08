@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SafeHelmet+ • Safety Companion</title>
+  <meta name="theme-color" content="#06b6d4" />
+
+  <style>
+    body { margin:0; font-family:sans-serif; background:#021021; color:#eee; }
+    .app { max-width:600px; margin:20px auto; padding:20px; border-radius:12px;
+           background:#0b1220; box-shadow:0 8px 20px rgba(0,0,0,0.5); }
+    h1 { margin-top:0; }
+    button { padding:10px; border:none; border-radius:8px; margin-top:8px; cursor:pointer; }
+    .btn-sos { background:red; color:white; font-weight:bold; }
+    .qr-container { text-align:center; margin:20px 0; }
+    canvas { background:white; padding:10px; border-radius:12px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>SafeHelmet+ • Safety Companion</h1>
+
+    <!-- QR Code Section -->
+    <div class="qr-container">
+      <h3>Your Session QR</h3>
+      <canvas id="qrcode"></canvas>
+      <p id="sessionId"></p>
+      <button id="regenBtn">🔄 Regenerate QR</button>
+    </div>
+
+    <!-- SOS Section -->
+    <h3>SOS Controls</h3>
+    <input id="contactNumber" type="tel" placeholder="e.g. 919812345678" />
+    <br />
+    <input id="customMsg" type="text" placeholder="Optional custom message" />
+    <br />
+    <button id="getLocBtn">📍 Get Location</button>
+    <button id="sosBtn" class="btn-sos">🚨 SEND SOS</button>
+    <div id="lastKnown">No location yet</div>
+    <div id="msgPreview">—</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+  <script>
+    // ===== QR Code Session Handling =====
+    const sessionDisplay = document.getElementById('sessionId');
+    const qrCanvas = document.getElementById('qrcode');
+    const regenBtn = document.getElementById('regenBtn');
+
+    function generateSessionId(){
+      return 'SH-' + Math.random().toString(36).substr(2,9) + Date.now();
+    }
+
+    function setSession(id){
+      localStorage.setItem('safehelmet-session', id);
+      sessionDisplay.textContent = "Active Session: " + id;
+      QRCode.toCanvas(qrCanvas, id, { width:200 }, function (error) {
+        if (error) console.error(error);
+      });
+    }
+
+    function initSession(){
+      let id = localStorage.getItem('safehelmet-session');
+      if(!id){ id = generateSessionId(); }
+      setSession(id);
+    }
+
+    regenBtn.addEventListener('click', ()=>{
+      const newId = generateSessionId();
+      setSession(newId); // overwrites old session
+    });
+
+    initSession();
+
+    // ===== SOS Logic =====
+    const contactInput = document.getElementById('contactNumber');
+    const customMsgInput = document.getElementById('customMsg');
+    const lastKnown = document.getElementById('lastKnown');
+    const msgPreview = document.getElementById('msgPreview');
+
+    let lastPosition = null;
+
+    function buildMessage(position){
+      const lat = position.coords.latitude.toFixed(6);
+      const lng = position.coords.longitude.toFixed(6);
+      const maps = `https://maps.google.com/?q=${lat},${lng}`;
+      const custom = customMsgInput.value.trim() || "I'm in an emergency — please help!";
+      return `${custom}\n\nI'm at: ${lat}, ${lng}\n${maps}`;
+    }
+
+    function safeGetLocation(){
+      return new Promise((resolve,reject)=>{
+        if(!navigator.geolocation){ reject(new Error("Geolocation not supported")); return; }
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy:true, timeout:10000 });
+      });
+    }
+
+    document.getElementById('getLocBtn').addEventListener('click', async ()=>{
+      try {
+        const pos = await safeGetLocation();
+        lastPosition = pos;
+        lastKnown.textContent = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+        msgPreview.textContent = buildMessage(pos);
+      } catch(err) {
+        alert("Failed to get location: " + err.message);
+      }
+    });
+
+    document.getElementById('sosBtn').addEventListener('click', async ()=>{
+      if(!lastPosition){ alert("Get location first!"); return; }
+      const msg = buildMessage(lastPosition);
+      msgPreview.textContent = msg;
+      const contact = contactInput.value.trim();
+      const encoded = encodeURIComponent(msg);
+      // WhatsApp
+      window.open(`https://wa.me/${contact}?text=${encoded}`, "_blank");
+      // SMS fallback
+      setTimeout(()=>{ window.open(`sms:${contact}?body=${encoded}`, "_self"); }, 500);
+    });
+
+    // ===== Inline Service Worker for PWA =====
+    if ("serviceWorker" in navigator) {
+      const swCode = `
+        self.addEventListener("install", e => {
+          e.waitUntil(
+            caches.open("safehelmet-cache").then(cache => cache.addAll(["./"]))
+          );
+        });
+        self.addEventListener("fetch", e => {
+          e.respondWith(
+            caches.match(e.request).then(r => r || fetch(e.request))
+          );
+        });
+      `;
+      const blob = new Blob([swCode], {type:"application/javascript"});
+      const swURL = URL.createObjectURL(blob);
+      navigator.serviceWorker.register(swURL).then(()=>console.log("SW registered"));
+    }
+  </script>
+</body>
+</html>
